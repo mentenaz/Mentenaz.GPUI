@@ -22,7 +22,8 @@ members = [
     "crates/gpui_wgpu",
     "crates/gpui_windows",
     "crates/http_client/",
-    "crates/http_client_tls/", "crates/util","crates/app_names/", "crates/paths"
+    "crates/http_client_tls/", "crates/util","crates/app_names/", "crates/paths","crates/gpui_android",
+    "crates/gpui_android_app",
 ]
 [workspace.package]
 version = "0.1.0"
@@ -53,6 +54,7 @@ gpui_util = { path = "crates/gpui_util/" }
 hdrhistogram = { version = "7", default-features = false }
 heapless = "0.9.2"
 http_client = { path = "crates/http_client/" }
+gpui_android = {path = "crates/gpui_android/"}
 # Only the formats gpui's ImageFormat handles (SVG goes through resvg). The
 # defaults also pull in OpenEXR (exr -> pulp -> paste, unmaintained) and the
 # AVIF encoder (rav1e), which gpui doesn't use. No `rayon` either: gpui

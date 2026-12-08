@@ -1,0 +1,20 @@
+[package]
+name = "gpui_android_app"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+gpui = { workspace = true }
+gpui_android = { path = "../gpui_android" }
+jni-sys = "0.3"
+ndk = { version = "0.9", features = ["nativewindow", "rwh_06"] }
+log.workspace = true
+android_logger = "0.15"
