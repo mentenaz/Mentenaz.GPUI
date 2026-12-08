@@ -17,7 +17,7 @@ use gpui::{
     WindowParams, WindowVisibility,
 };
 
-use super::{callbacks::CallbackSlot, display::AndroidDisplay, surface::AndroidSurface};
+use super::{callbacks::CallbackSlot, display::AndroidDisplay, keyboard, surface::AndroidSurface};
 
 /// GPUI's logical window backed by the Android Activity's SurfaceView.
 ///
@@ -26,7 +26,7 @@ use super::{callbacks::CallbackSlot, display::AndroidDisplay, surface::AndroidSu
 pub struct AndroidWindow {
     surface: Rc<RefCell<AndroidSurface>>,
     display: Rc<AndroidDisplay>,
-    input_handler: RefCell<Option<PlatformInputHandler>>,
+    input_handler: Rc<RefCell<Option<PlatformInputHandler>>>,
     mouse_position: Cell<Point<Pixels>>,
     modifiers: Cell<Modifiers>,
     visibility: Cell<WindowVisibility>,
@@ -55,6 +55,7 @@ impl AndroidWindow {
         input: Rc<CallbackSlot<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>>,
         request_frame: Rc<CallbackSlot<Box<dyn FnMut(RequestFrameOptions)>>>,
         resized: Rc<CallbackSlot<Box<dyn FnMut(Size<Pixels>, f32)>>>,
+        input_handler: Rc<RefCell<Option<PlatformInputHandler>>>,
     ) -> Result<Self> {
         if !surface.borrow().is_attached() {
             return Err(anyhow!(
@@ -71,7 +72,7 @@ impl AndroidWindow {
         Ok(Self {
             surface,
             display,
-            input_handler: RefCell::new(None),
+            input_handler,
             mouse_position: Cell::new(Point::default()),
             modifiers: Cell::new(Modifiers::default()),
             visibility: Cell::new(WindowVisibility::Visible),
@@ -306,5 +307,11 @@ impl PlatformWindow for AndroidWindow {
         self.back_handler.set(callback);
     }
 
-    fn text_input_state_changed(&self, _change: TextInputStateChange) {}
+    fn text_input_state_changed(&self, change: TextInputStateChange) {
+        match change {
+            TextInputStateChange::FocusGained => keyboard::set_visible(true),
+            TextInputStateChange::FocusLost => keyboard::set_visible(false),
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
+        }
+    }
 }

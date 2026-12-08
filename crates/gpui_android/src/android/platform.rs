@@ -12,17 +12,22 @@ use ndk::native_window::NativeWindow;
 
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
-    CursorStyle, DispatchEventResult, DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu,
-    MenuItem, PathPromptOptions, Pixels, Platform, PlatformDisplay, PlatformInput,
-    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow,
-    RequestFrameOptions, Size, Task, ThermalState, WindowAppearance, WindowParams,
+    CursorStyle, DispatchEventResult, DummyKeyboardMapper, ForegroundExecutor, KeyDownEvent,
+    KeyUpEvent, Keymap, Keystroke, Menu, MenuItem, Modifiers, PathPromptOptions, Pixels, Platform,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, RequestFrameOptions, Size,
+    Task, ThermalState, WindowAppearance, WindowParams,
 };
 
 use gpui_wgpu::{CosmicTextSystem, GpuContext};
 
 use super::{
-    callbacks::CallbackSlot, dispatcher::AndroidDispatcher, display::AndroidDisplay,
-    surface::AndroidSurface, window::AndroidWindow,
+    callbacks::CallbackSlot,
+    dispatcher::AndroidDispatcher,
+    display::AndroidDisplay,
+    keyboard::{self, TextEvent},
+    surface::AndroidSurface,
+    window::AndroidWindow,
 };
 
 pub struct AndroidPlatform {
@@ -38,6 +43,8 @@ pub struct AndroidPlatform {
     /// Set when the surface contents were lost and the next frame must redraw.
     needs_redraw: Cell<bool>,
     resize_callback: Rc<CallbackSlot<Box<dyn FnMut(Size<Pixels>, f32)>>>,
+    /// The focused text field, if any. Shared with the window.
+    input_handler: Rc<RefCell<Option<PlatformInputHandler>>>,
 
     displays_changed: CallbackSlot<Box<dyn FnMut()>>,
     lifecycle_changed: CallbackSlot<Box<dyn FnMut(AppLifecyclePhase)>>,
@@ -89,6 +96,7 @@ impl AndroidPlatform {
             frame_callback: Rc::new(CallbackSlot::default()),
             needs_redraw: Cell::new(false),
             resize_callback: Rc::new(CallbackSlot::default()),
+            input_handler: Rc::new(RefCell::new(None)),
             display: Rc::new(AndroidDisplay::new(1, width, height, density_dpi)),
             displays_changed: CallbackSlot::default(),
             lifecycle_changed: CallbackSlot::default(),
@@ -204,6 +212,90 @@ impl AndroidPlatform {
         self.input_callback.with(|callback| callback(event))
     }
 
+    /// Apply typing from the soft or hardware keyboard to the focused field.
+    pub fn handle_text(&self, event: TextEvent) {
+        match event {
+            TextEvent::Commit(text) => self.commit_text(&text),
+            TextEvent::Compose(text) => self.with_input_handler(|handler| {
+                handler.replace_and_mark_text_in_range(None, &text, None);
+            }),
+            TextEvent::FinishComposing => self.with_input_handler(|handler| handler.unmark_text()),
+            TextEvent::Delete { before, after } => {
+                for _ in 0..before {
+                    self.press_key("backspace", None);
+                }
+                for _ in 0..after {
+                    self.press_key("delete", None);
+                }
+            }
+            TextEvent::Key(key) => {
+                self.press_key(key, None);
+            }
+        }
+    }
+
+    /// Show the keyboard again if a tap landed on the focused field, for
+    /// example after the user dismissed it.
+    pub fn tapped(&self, position: Point<Pixels>) {
+        self.with_input_handler(|handler| {
+            if handler.query_accepts_text_input()
+                && handler
+                    .element_bounds()
+                    .is_some_and(|bounds| bounds.contains(&position))
+            {
+                keyboard::set_visible(true);
+            }
+        });
+    }
+
+    fn commit_text(&self, text: &str) {
+        if text == "\n" {
+            self.press_key("enter", None);
+            return;
+        }
+
+        // A single character is also a key press, which some widgets such as
+        // the OTP input listen for instead of text input.
+        let mut characters = text.chars();
+        if let (Some(character), None) = (characters.next(), characters.next()) {
+            let key = if character == ' ' {
+                "space".to_string()
+            } else {
+                character.to_lowercase().to_string()
+            };
+            if !self.press_key(&key, Some(text.to_string())) {
+                return;
+            }
+        }
+
+        self.with_input_handler(|handler| handler.replace_text_in_range(None, text));
+    }
+
+    /// Returns whether the key press was left unhandled.
+    fn press_key(&self, key: &str, key_char: Option<String>) -> bool {
+        let keystroke = Keystroke {
+            modifiers: Modifiers::default(),
+            key: key.to_string(),
+            key_char,
+        };
+        let result = self.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }));
+        self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+        result.is_none_or(|result| result.propagate)
+    }
+
+    fn with_input_handler(&self, apply: impl FnOnce(&mut PlatformInputHandler)) {
+        // Release the slot while calling out, as GPUI may re-enter the window.
+        let Some(mut handler) = self.input_handler.borrow_mut().take() else {
+            return;
+        };
+        apply(&mut handler);
+        self.input_handler.borrow_mut().get_or_insert(handler);
+    }
+
     pub fn scale_factor(&self) -> f32 {
         self.display.scale_factor()
     }
@@ -291,6 +383,7 @@ impl Platform for AndroidPlatform {
             self.input_callback.clone(),
             self.frame_callback.clone(),
             self.resize_callback.clone(),
+            self.input_handler.clone(),
         )?;
 
         Ok(Box::new(window))

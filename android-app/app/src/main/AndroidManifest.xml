@@ -12,6 +12,7 @@
         <activity
             android:name=".GpuiActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density"
+            android:windowSoftInputMode="stateHidden|adjustResize"
             android:exported="true">
 
             <intent-filter>

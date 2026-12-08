@@ -10,10 +10,10 @@ use std::{
 };
 
 use super::touch::{AndroidPointer, AndroidTouchTracker};
-use gpui::{App, Application, AssetSource, Platform};
+use gpui::{App, Application, AssetSource, Platform, PlatformInput, TouchPhase};
 use ndk::native_window::NativeWindow;
 
-use super::{dispatcher::AndroidDispatcher, platform::AndroidPlatform};
+use super::{dispatcher::AndroidDispatcher, keyboard::TextEvent, platform::AndroidPlatform};
 
 type Launch = Box<dyn FnOnce(&mut App) + 'static>;
 
@@ -25,6 +25,7 @@ enum Command {
         density_dpi: i32,
     },
     SurfaceDestroyed,
+    Text(TextEvent),
     Touch {
         action: u32,
         action_index: usize,
@@ -181,8 +182,23 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
                         );
 
                         for event in events {
+                            let released = match &event {
+                                PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended => {
+                                    Some(touch.position)
+                                }
+                                _ => None,
+                            };
                             platform.dispatch_input(event);
+                            if let Some(position) = released {
+                                platform.tapped(position);
+                            }
                         }
+                    }
+                }
+
+                Command::Text(event) => {
+                    if let Some(platform) = platform.as_ref() {
+                        platform.handle_text(event);
                     }
                 }
             }
@@ -243,4 +259,9 @@ pub fn motion_event(action: u32, action_index: usize, pointers: Vec<AndroidPoint
         action_index,
         pointers,
     });
+}
+
+/// Queue keyboard input for processing on the GPUI render thread.
+pub fn text_event(event: TextEvent) {
+    post(Command::Text(event));
 }

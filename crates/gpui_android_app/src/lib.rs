@@ -2,10 +2,12 @@
 
 #[cfg(target_os = "android")]
 mod gallery;
+#[cfg(target_os = "android")]
+mod ime;
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::gallery::Gallery;
+    use super::{gallery::Gallery, ime};
     use gpui::{App, WindowOptions, prelude::*};
     use gpui_android::android::touch::AndroidPointer;
     use gpui_component::Root;
@@ -14,9 +16,9 @@ mod android {
     use ndk::native_window::NativeWindow;
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeStart(
-        _env: *mut JNIEnv,
-        _class: jclass,
+    pub unsafe extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeStart(
+        env: *mut JNIEnv,
+        class: jclass,
         story: jint,
     ) {
         android_logger::init_once(
@@ -24,6 +26,9 @@ mod android {
         );
         // Android discards stderr, so route panics to logcat.
         std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+
+        // SAFETY: these are the arguments JNI passed for GpuiActivity.
+        unsafe { ime::register(env, class) };
 
         let initial = usize::try_from(story).ok();
 

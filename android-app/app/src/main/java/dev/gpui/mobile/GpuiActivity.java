@@ -1,16 +1,27 @@
 package dev.gpui.mobile;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Bundle;
+import android.text.InputType;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.View;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import java.lang.ref.WeakReference;
 
 public final class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "MentenazGPUI";
+
+    private static WeakReference<GpuiActivity> current = new WeakReference<>(null);
 
     private SurfaceView surfaceView;
     private boolean nativeStarted;
@@ -33,13 +44,118 @@ public final class GpuiActivity extends Activity implements SurfaceHolder.Callba
         int[] pointerIds,
         float[] coordinates
     );
+    private static native void nativeImeCommit(String text);
+    private static native void nativeImeCompose(String text);
+    private static native void nativeImeFinishComposing();
+    private static native void nativeImeDelete(int before, int after);
+    private static native void nativeKey(int keyCode);
+
+    /** Called from the native render thread when a text field gains or loses focus. */
+    @SuppressWarnings("unused")
+    private static void setKeyboardVisible(boolean visible) {
+        GpuiActivity activity = current.get();
+        if (activity == null) return;
+
+        activity.runOnUiThread(() -> {
+            View view = activity.surfaceView;
+            InputMethodManager keyboard = activity.getSystemService(InputMethodManager.class);
+            if (visible) {
+                view.requestFocus();
+                keyboard.showSoftInput(view, 0);
+            } else {
+                keyboard.hideSoftInputFromWindow(view.getWindowToken(), 0);
+            }
+        });
+    }
+
+    /** The surface, made into a target for the soft keyboard. */
+    private static final class TextSurfaceView extends SurfaceView {
+        TextSurfaceView(Context context) {
+            super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo info) {
+            // Suggestions are off because the keyboard cannot read the field's
+            // text back, which autocorrect depends on.
+            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+
+            return new BaseInputConnection(this, false) {
+                @Override
+                public boolean commitText(CharSequence text, int newCursorPosition) {
+                    nativeImeCommit(text.toString());
+                    return true;
+                }
+
+                @Override
+                public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                    nativeImeCompose(text.toString());
+                    return true;
+                }
+
+                @Override
+                public boolean finishComposingText() {
+                    nativeImeFinishComposing();
+                    return true;
+                }
+
+                @Override
+                public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                    nativeImeDelete(beforeLength, afterLength);
+                    return true;
+                }
+
+                @Override
+                public boolean performEditorAction(int actionCode) {
+                    nativeKey(KeyEvent.KEYCODE_ENTER);
+                    return true;
+                }
+
+                @Override
+                public boolean sendKeyEvent(KeyEvent event) {
+                    return dispatchKeyEvent(event);
+                }
+            };
+        }
+
+        @Override
+        public boolean onKeyDown(int keyCode, KeyEvent event) {
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_DEL:
+                case KeyEvent.KEYCODE_FORWARD_DEL:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_TAB:
+                case KeyEvent.KEYCODE_ESCAPE:
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    nativeKey(keyCode);
+                    return true;
+                default:
+                    int character = event.getUnicodeChar();
+                    if (character == 0) return super.onKeyDown(keyCode, event);
+                    nativeImeCommit(new String(Character.toChars(character)));
+                    return true;
+            }
+        }
+    }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
 
         Log.i(TAG, "onCreate: creating SurfaceView");
-        surfaceView = new SurfaceView(this);
+        current = new WeakReference<>(this);
+        surfaceView = new TextSurfaceView(this);
         surfaceView.getHolder().addCallback(this);
         surfaceView.setOnTouchListener((view, event) -> {
             forwardTouch(event);

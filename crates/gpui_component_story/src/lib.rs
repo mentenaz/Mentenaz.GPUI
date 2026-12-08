@@ -458,7 +458,14 @@ impl RenderOnce for StorySection {
                     .items_center()
                     .justify_center(),
             )
-            .child(self.base.children(self.children))
+            .child(
+                self.base
+                    // Sections ask for desktop widths, which overflow a phone.
+                    .when(cfg!(target_os = "android"), |this| {
+                        this.max_w_full().min_w_0()
+                    })
+                    .children(self.children),
+            )
     }
 }
 
