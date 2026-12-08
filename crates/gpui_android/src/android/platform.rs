@@ -11,12 +11,13 @@ use futures::channel::oneshot;
 use ndk::native_window::NativeWindow;
 
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
-    CursorStyle, DispatchEventResult, DummyKeyboardMapper, ForegroundExecutor, KeyDownEvent,
-    KeyUpEvent, Keymap, Keystroke, Menu, MenuItem, Modifiers, PathPromptOptions, Pixels, Platform,
-    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, RequestFrameOptions, Size,
-    Task, ThermalState, WindowAppearance, WindowParams,
+    Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, Bounds,
+    ClipboardItem, CursorStyle, DispatchEventResult, DummyKeyboardMapper, ForegroundExecutor,
+    KeyDownEvent, KeyUpEvent, Keymap, Keystroke, Menu, MenuItem, Modifiers, PathPromptOptions,
+    Pixels, Platform, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, RequestFrameOptions,
+    ScrollDelta, ScrollEvent, Size, Task, ThermalState, TouchPhase, WindowAppearance, WindowParams,
+    point, px,
 };
 
 use gpui_wgpu::{CosmicTextSystem, GpuContext};
@@ -29,6 +30,15 @@ use super::{
     surface::AndroidSurface,
     window::AndroidWindow,
 };
+
+#[derive(Clone, Copy)]
+enum RevealAttempt {
+    AtScreenEdge,
+    AtCaret,
+}
+
+/// Space left between a revealed caret and the keyboard.
+const CARET_MARGIN: Pixels = px(32.);
 
 pub struct AndroidPlatform {
     surface: Rc<RefCell<AndroidSurface>>,
@@ -43,6 +53,9 @@ pub struct AndroidPlatform {
     /// Set when the surface contents were lost and the next frame must redraw.
     needs_redraw: Cell<bool>,
     resize_callback: Rc<CallbackSlot<Box<dyn FnMut(Size<Pixels>, f32)>>>,
+    /// Set when the window got shorter, which usually means the keyboard opened
+    /// and may now cover the focused text field.
+    reveal_input: Cell<Option<RevealAttempt>>,
     /// The focused text field, if any. Shared with the window.
     input_handler: Rc<RefCell<Option<PlatformInputHandler>>>,
 
@@ -97,6 +110,7 @@ impl AndroidPlatform {
             needs_redraw: Cell::new(false),
             resize_callback: Rc::new(CallbackSlot::default()),
             input_handler: Rc::new(RefCell::new(None)),
+            reveal_input: Cell::new(None),
             display: Rc::new(AndroidDisplay::new(1, width, height, density_dpi)),
             displays_changed: CallbackSlot::default(),
             lifecycle_changed: CallbackSlot::default(),
@@ -127,8 +141,12 @@ impl AndroidPlatform {
     }
     /// Update display metrics from the Android host.
     pub fn update_display(&self, width: i32, height: i32, density_dpi: i32) {
+        let old_height = self.display.bounds().size.height;
         if !self.display.update(width, height, density_dpi) {
             return;
+        }
+        if self.display.bounds().size.height < old_height {
+            self.reveal_input.set(Some(RevealAttempt::AtScreenEdge));
         }
 
         self.displays_changed.with(|callback| callback());
@@ -201,6 +219,57 @@ impl AndroidPlatform {
                 ..Default::default()
             })
         });
+
+        // Only after the frame above, so the field is laid out at the new size.
+        match self.reveal_input.take() {
+            // The edge is usually page padding, so this moves the page and not
+            // a scrollable box that happens to sit in the middle of it.
+            Some(RevealAttempt::AtScreenEdge) => {
+                if self.scroll_input_into_view(|_| px(1.)) {
+                    self.reveal_input.set(Some(RevealAttempt::AtCaret));
+                }
+            }
+            // Still hidden: the field may be in a panel away from the edge.
+            Some(RevealAttempt::AtCaret) => {
+                self.scroll_input_into_view(|caret| caret.center().x);
+            }
+            None => {}
+        }
+    }
+
+    /// If the focused field's caret is below the bottom edge, scroll whatever
+    /// is at the middle of the screen, at the horizontal position `x` picks.
+    ///
+    /// Returns whether the caret was hidden and a scroll was sent.
+    fn scroll_input_into_view(&self, x: impl FnOnce(Bounds<Pixels>) -> Pixels) -> bool {
+        let mut caret = None;
+        self.with_input_handler(|handler| {
+            if handler.query_accepts_text_input() {
+                caret = handler
+                    .ime_candidate_bounds()
+                    .or_else(|| handler.element_bounds());
+            }
+        });
+        let Some(caret) = caret else {
+            return false;
+        };
+
+        let viewport = self.display.bounds().size;
+        let hidden = caret.bottom() + CARET_MARGIN - viewport.height;
+        if hidden <= px(0.) {
+            return false;
+        }
+
+        self.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+            position: point(
+                x(caret).max(px(0.)).min(viewport.width - px(1.)),
+                viewport.height / 2.,
+            ),
+            delta: ScrollDelta::Pixels(point(px(0.), -hidden)),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        }));
+        true
     }
 
     /// Access the shared Android rendering surface.
