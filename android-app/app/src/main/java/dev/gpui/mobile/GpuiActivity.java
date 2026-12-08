@@ -7,6 +7,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.widget.FrameLayout;
 
 public final class GpuiActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "MentenazGPUI";
@@ -18,7 +19,7 @@ public final class GpuiActivity extends Activity implements SurfaceHolder.Callba
         System.loadLibrary("gpui_android_app");
     }
 
-    private static native void nativeStart();
+    private static native void nativeStart(int story);
     private static native void nativeSurfaceCreated(
         Surface surface,
         int width,
@@ -44,9 +45,14 @@ public final class GpuiActivity extends Activity implements SurfaceHolder.Callba
             forwardTouch(event);
             return true;
         });
-        setContentView(surfaceView);
+        // Keep the surface clear of the status and navigation bars.
+        FrameLayout root = new FrameLayout(this);
+        root.setFitsSystemWindows(true);
+        root.addView(surfaceView);
+        setContentView(root);
 
-        nativeStart();
+        // Optional: `am start ... --ei story N` opens one story directly.
+        nativeStart(getIntent().getIntExtra("story", -1));
         nativeStarted = true;
         Log.i(TAG, "onCreate: nativeStarted=true");
 

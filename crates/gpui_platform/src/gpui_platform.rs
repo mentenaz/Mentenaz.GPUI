@@ -65,6 +65,14 @@ pub fn web_init() {
 
 /// Returns the default [`Platform`] for the current OS.
 pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
+    // An Android app's Activity owns the surface and run loop, so it builds the
+    // platform itself through `gpui_android::android::host`.
+    #[cfg(target_os = "android")]
+    {
+        let _ = headless;
+        panic!("start Android apps with gpui_android::android::host::start");
+    }
+
     #[cfg(target_os = "ios")]
     {
         gpui_ios::current_platform(headless)

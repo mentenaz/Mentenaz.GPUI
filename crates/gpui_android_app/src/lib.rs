@@ -1,57 +1,23 @@
 //! JNI application entry point for the native GPUI Android application.
 
 #[cfg(target_os = "android")]
+mod gallery;
+
+#[cfg(target_os = "android")]
 mod android {
-    use gpui::{App, Context, Window, WindowOptions, div, prelude::*, rgb};
+    use super::gallery::Gallery;
+    use gpui::{App, WindowOptions, prelude::*};
     use gpui_android::android::touch::AndroidPointer;
+    use gpui_component::Root;
+    use gpui_component_assets::Assets;
     use jni_sys::{JNIEnv, jclass, jfloatArray, jint, jintArray, jobject};
     use ndk::native_window::NativeWindow;
-
-    #[derive(Default)]
-    struct AndroidHome {
-        taps: usize,
-    }
-
-    impl Render for AndroidHome {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .items_center()
-                .gap_4()
-                .bg(rgb(0x0a0a0f))
-                .text_color(rgb(0xffffff))
-                .child(div().text_2xl().child("Mentenaz GPUI"))
-                .child(
-                    div()
-                        .text_color(rgb(0xa3e635))
-                        .child("Native Android renderer"),
-                )
-                .child(
-                    div()
-                        .id("tap-button")
-                        .mt_8()
-                        .px_8()
-                        .py_4()
-                        .rounded_lg()
-                        .bg(rgb(0x27272f))
-                        .active(|style| style.bg(rgb(0x4d7c0f)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.taps += 1;
-                            log::info!("Tap button clicked: {}", this.taps);
-                            cx.notify();
-                        }))
-                        .child(format!("Taps: {}", self.taps)),
-                )
-        }
-    }
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_gpui_mobile_GpuiActivity_nativeStart(
         _env: *mut JNIEnv,
         _class: jclass,
+        story: jint,
     ) {
         android_logger::init_once(
             android_logger::Config::default().with_max_level(log::LevelFilter::Info),
@@ -59,14 +25,15 @@ mod android {
         // Android discards stderr, so route panics to logcat.
         std::panic::set_hook(Box::new(|info| log::error!("{info}")));
 
-        gpui_android::android::host::start(|cx: &mut App| {
-            cx.open_window(
-                WindowOptions {
-                    titlebar: None,
-                    ..Default::default()
-                },
-                |_, cx| cx.new(|_| AndroidHome::default()),
-            )
+        let initial = usize::try_from(story).ok();
+
+        gpui_android::android::host::start(Assets, move |cx: &mut App| {
+            gpui_component_story::init(cx);
+
+            cx.open_window(WindowOptions::default(), |window, cx| {
+                let gallery = cx.new(|cx| Gallery::new(initial, window, cx));
+                cx.new(|cx| Root::new(gallery, window, cx))
+            })
             .expect("Failed to open initial GPUI Android window");
 
             cx.activate(true);

@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::touch::{AndroidPointer, AndroidTouchTracker};
-use gpui::{App, Application, Platform};
+use gpui::{App, Application, AssetSource, Platform};
 use ndk::native_window::NativeWindow;
 
 use super::{dispatcher::AndroidDispatcher, platform::AndroidPlatform};
@@ -48,7 +48,7 @@ fn post(command: Command) {
         .push_back(command);
 }
 
-pub fn start<F>(launch: F)
+pub fn start<F>(assets: impl AssetSource + Send, launch: F)
 where
     F: FnOnce(&mut App) + Send + 'static,
 {
@@ -58,11 +58,12 @@ where
 
     thread::Builder::new()
         .name("gpui-android-render".into())
-        .spawn(move || render_thread(Box::new(launch)))
+        .spawn(move || render_thread(assets, Box::new(launch)))
         .expect("Failed to start GPUI Android render thread");
 }
 
-fn render_thread(launch: Launch) {
+fn render_thread(assets: impl AssetSource, launch: Launch) {
+    let mut assets = Some(assets);
     let looper = unsafe { ndk_sys::ALooper_prepare(0) };
 
     assert!(
@@ -127,7 +128,8 @@ fn render_thread(launch: Launch) {
                             let platform_rc = Rc::new(created);
                             let gpui_platform: Rc<dyn Platform> = platform_rc.clone();
 
-                            let application = Application::with_platform(gpui_platform);
+                            let application = Application::with_platform(gpui_platform)
+                                .with_assets(assets.take().expect("assets already consumed"));
 
                             let handle = application
                                 .run_embedded(launch.take().expect("GPUI launch already consumed"));

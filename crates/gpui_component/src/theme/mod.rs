@@ -563,6 +563,8 @@ impl From<&ThemeColor> for Theme {
                 "Menlo".into()
             } else if cfg!(target_os = "windows") {
                 "Consolas".into()
+            } else if cfg!(target_os = "android") {
+                "Droid Sans Mono".into()
             } else {
                 "DejaVu Sans Mono".into()
             },

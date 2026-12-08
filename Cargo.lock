@@ -3161,6 +3161,9 @@ version = "0.1.0"
 dependencies = [
  "android_logger",
  "gpui",
+ "gpui-component",
+ "gpui-component-assets",
+ "gpui-component-story",
  "gpui_android",
  "jni-sys 0.3.1",
  "log",

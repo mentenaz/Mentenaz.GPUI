@@ -271,6 +271,9 @@ impl TextSystem {
                 font("Noto Sans"),    // KDE
                 font("DejaVu Sans"),
                 font("Arial"), // macOS, Windows
+                // Whatever the platform's own UI font is, e.g. Roboto on Android,
+                // where none of the families above exist.
+                font(".SystemUIFont"),
             ],
             font_generation: Arc::default(),
             missing_glyph_reporter: Arc::new(MissingGlyphReporter {

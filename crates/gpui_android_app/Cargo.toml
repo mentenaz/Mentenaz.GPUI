@@ -14,6 +14,9 @@ workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 gpui = { workspace = true }
 gpui_android = { path = "../gpui_android" }
+gpui-component = { workspace = true }
+gpui-component-assets = { workspace = true }
+gpui-component-story = { path = "../gpui_component_story" }
 jni-sys = "0.3"
 ndk = { version = "0.9", features = ["nativewindow", "rwh_06"] }
 log.workspace = true
